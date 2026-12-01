@@ -20,20 +20,47 @@ export type PlannedReminder = {
   title: string;
 };
 
-const OFFSETS: Record<NotificationProfile, readonly { kind: NotificationKind; minutes: number }[]> = {
-  rest: [],
-  normal: [{ kind: "primary", minutes: 0 }],
-  focus: [{ kind: "primary", minutes: 0 }],
-  custom: [
-    { kind: "anticipatory", minutes: -60 },
-    { kind: "primary", minutes: 0 },
-  ],
-  intensive: [
-    { kind: "anticipatory", minutes: -30 },
-    { kind: "primary", minutes: 0 },
-    { kind: "overdue", minutes: 15 },
-  ],
-};
+const REMINDER_OFFSETS: readonly { kind: NotificationKind; minutes: number }[] = [
+  { kind: "anticipatory", minutes: -60 },
+  { kind: "preparation", minutes: -15 },
+  { kind: "primary", minutes: 0 },
+];
+
+export function extraReminderLabel(minutes: number): string {
+  if (minutes % 60 === 0) {
+    const hours = minutes / 60;
+    return hours === 1 ? "1 h avant" : `${hours} h avant`;
+  }
+  return `${minutes} min avant`;
+}
+
+export function parseExtraReminder(text: string): Result<number> {
+  const clean = text.trim().toLowerCase().replace(/\s+/g, "");
+  const hours = /^(\d{1,2})(?:h|heure|heures)$/.exec(clean);
+  const minutes = /^(\d{1,4})(?:min|minute|minutes)$/.exec(clean);
+  const amount = hours ? Number(hours[1]) * 60 : minutes ? Number(minutes[1]) : null;
+  if (amount === null || amount < 1 || amount > 1440) {
+    return err("Écris par exemple 2 h ou 30 min.");
+  }
+  if (amount === 15 || amount === 60) {
+    return err("Ce rappel est déjà prévu.");
+  }
+  return ok(amount);
+}
+
+export function withExtraReminder(current: readonly number[], minutes: number): Result<readonly number[]> {
+  if (current.includes(minutes)) {
+    return err("Ce rappel est déjà ajouté.");
+  }
+  if (current.length >= 4) {
+    return err("Quatre rappels supplémentaires maximum.");
+  }
+  return ok([...current, minutes].sort((left, right) => right - left));
+}
+
+export function withoutExtraReminder(current: readonly number[], minutes: number): readonly number[] {
+  return current.filter((item) => item !== minutes);
+}
 
 export function isNotificationProfile(value: string): value is NotificationProfile {
   return (NOTIFICATION_PROFILES as readonly string[]).includes(value);
@@ -93,7 +120,28 @@ export function taskFromRow(row: unknown): Result<BoardTask> {
   if (!created.ok) {
     return err("Tâche illisible");
   }
-  return ok({ ...created.value.tasks[0], done, ignoredOn });
+  const extraReminders = readExtraReminders(record.extra_reminders);
+  if (!extraReminders) {
+    return err("Tâche illisible");
+  }
+  return ok({ ...created.value.tasks[0], done, ignoredOn, extraReminders });
+}
+
+function readExtraReminders(value: unknown): readonly number[] | null {
+  if (value === undefined || value === null) {
+    return [];
+  }
+  if (!Array.isArray(value) || value.length > 4) {
+    return null;
+  }
+  const seen = new Set<number>();
+  for (const item of value) {
+    if (typeof item !== "number" || !Number.isInteger(item) || item < 1 || item > 1440 || item === 15 || item === 60) {
+      return null;
+    }
+    seen.add(item);
+  }
+  return [...seen].sort((left, right) => right - left);
 }
 
 function shiftClock(clock: string, minutes: number): { dateOffset: number; clock: string } | null {
@@ -115,8 +163,6 @@ export function planReminders(input: {
   tasks: readonly BoardTask[];
   now: Date;
   timeZone: string;
-  dayStart: string;
-  profile: NotificationProfile;
   horizonHours?: number;
   limit?: number;
 }): PlannedReminder[] {
@@ -129,11 +175,15 @@ export function planReminders(input: {
     if (task.done || task.ignoredOn === task.dateKey) {
       continue;
     }
-    const baseClock = task.dueTime ?? parseClock(input.dayStart);
+    const baseClock = task.dueTime;
     if (!baseClock) {
       continue;
     }
-    for (const offset of OFFSETS[input.profile]) {
+    const offsets = [
+      ...REMINDER_OFFSETS,
+      ...task.extraReminders.map((minutes) => ({ kind: "follow_up" as const, minutes: -minutes })),
+    ].filter((offset, index, all) => all.findIndex((item) => item.minutes === offset.minutes) === index);
+    for (const offset of offsets) {
       const shifted = shiftClock(baseClock, offset.minutes);
       if (!shifted) {
         continue;

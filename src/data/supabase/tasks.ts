@@ -4,7 +4,7 @@ import { type BoardTask } from "@/domain/board";
 import { taskFromRow } from "@/domain/reminders";
 import { err, ok, type Result } from "@/domain/result";
 
-const COLUMNS = "id, title, date_key, due_time, done, priority, context, recurrence, ignored_on";
+const COLUMNS = "id, title, date_key, due_time, done, priority, context, recurrence, ignored_on, extra_reminders";
 
 export type TaskStore = {
   list(userId: string): Promise<{ rows: BoardTask[] | null; failed: boolean }>;
@@ -23,7 +23,8 @@ function sameTask(left: BoardTask, right: BoardTask): boolean {
     left.priority === right.priority &&
     left.context === right.context &&
     left.recurrence === right.recurrence &&
-    left.ignoredOn === right.ignoredOn
+    left.ignoredOn === right.ignoredOn &&
+    left.extraReminders.join(",") === right.extraReminders.join(",")
   );
 }
 
@@ -70,6 +71,7 @@ function toWrite(task: BoardTask) {
     context: task.context,
     recurrence: task.recurrence,
     ignored_on: task.ignoredOn,
+    extra_reminders: task.extraReminders,
   };
 }
 

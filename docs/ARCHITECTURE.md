@@ -47,7 +47,7 @@ La table `profiles` porte le prénom, le fuseau, les horaires et le profil de no
 
 Le prénom et le fuseau affichés après connexion sont ceux de la ligne renvoyée par Postgres. Un échec d’écriture ne change pas l’écran. Sans les deux variables publiques, le profil le dit et n’affiche aucun bouton de connexion. Le prénom saisi hors compte reste limité à l’ouverture en cours.
 
-Les tâches d’un compte suivent la même règle : l’écran change après la ligne renvoyée. Le déplacement, l’heure, la répétition et le profil de notification passent par cette écriture. Hors compte, rien n’est envoyé.
+Les tâches d’un compte suivent la même règle : l’écran change après la ligne renvoyée. Le déplacement, l’heure et la répétition passent par cette écriture. Une tâche avec une heure reçoit trois rappels : une heure avant, quinze minutes avant, et à l’heure. Hors compte, rien n’est envoyé.
 
 ## Contrats déjà fixés
 
@@ -63,7 +63,7 @@ Chaque table métier portera `id`, `user_id`, `created_at`, `updated_at`, avec u
 
 - `profiles` — prénom, fuseau, horaires, profil de notification.
 - `tasks` — titre, échéance, priorité, contexte, répétition.
-- `notification_specs` et `notification_profiles` — rappels et profils Normal, Intensif, Concentration, Repos, Personnalisé.
+- `notification_specs` et `notification_profiles` — prévus. Les rappels livrés sont fixes : une heure avant, quinze minutes avant, et à l’heure.
 - `routines`, `routine_steps` — étapes et suivi.
 - `goals`, `milestones`, `habits`, `habit_logs`.
 - `memories` — catégorie, sensibilité, origine `user` ou `confirmed_suggestion`.

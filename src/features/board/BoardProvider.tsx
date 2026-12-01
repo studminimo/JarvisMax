@@ -8,7 +8,7 @@ import { deleteTask, loadTasks, saveNewTask, saveTask, supabaseTaskStore } from 
 import * as boardState from "@/domain/board";
 import { type Board, type BoardTask, type Recurrence } from "@/domain/board";
 import { type GoalDomainId } from "@/domain/goals";
-import { planReminders } from "@/domain/reminders";
+import { planReminders, withExtraReminder, withoutExtraReminder } from "@/domain/reminders";
 import { err, type Result } from "@/domain/result";
 
 import { useAccount } from "../account/AccountProvider";
@@ -41,6 +41,8 @@ type BoardApi = {
   shiftTaskMinutes: (id: string, minutes: number, now: { hour: number; minute: number }) => Promise<Result<Board>>;
   ignoreTask: (id: string) => Promise<Result<Board>>;
   setRecurrence: (id: string, recurrence: Recurrence) => Promise<Result<Board>>;
+  addTaskExtraReminder: (id: string, minutes: number) => Promise<Result<Board>>;
+  removeTaskExtraReminder: (id: string, minutes: number) => Promise<Result<Board>>;
   addHabit: (title: string) => Result<Board>;
   toggleHabit: (id: string) => Result<Board>;
   removeHabit: (id: string) => Result<Board>;
@@ -127,8 +129,6 @@ export function BoardProvider({ children }: { children: ReactNode }) {
       tasks: board.tasks,
       now: new Date(),
       timeZone: profile.timeZone,
-      dayStart: profile.dayStart,
-      profile: profile.notificationProfile,
     });
     let active = true;
     void (async () => {
@@ -259,8 +259,6 @@ export function BoardProvider({ children }: { children: ReactNode }) {
           tasks: boardRef.current.tasks,
           now: new Date(),
           timeZone: profile.timeZone,
-          dayStart: profile.dayStart,
-          profile: profile.notificationProfile,
         });
         const saved = await savePushPlan(opened.value, userId, plan);
         setReminders(saved.ok ? { kind: "web-ready", count: saved.value } : { kind: "web-failed" });
@@ -281,6 +279,26 @@ export function BoardProvider({ children }: { children: ReactNode }) {
     shiftTaskMinutes: (id, minutes, now) => mutate((current) => boardState.shiftTaskMinutes(current, id, minutes, now)),
     ignoreTask: (id) => mutate((current) => boardState.ignoreTask(current, id)),
     setRecurrence: (id, recurrence) => mutate((current) => boardState.setRecurrence(current, id, recurrence)),
+    addTaskExtraReminder: (id, minutes) =>
+      mutate((current) => {
+        const task = current.tasks.find((item) => item.id === id);
+        if (!task) {
+          return err("Tâche introuvable");
+        }
+        const next = withExtraReminder(task.extraReminders, minutes);
+        if (!next.ok) {
+          return next;
+        }
+        return boardState.setTaskExtraReminders(current, id, next.value);
+      }),
+    removeTaskExtraReminder: (id, minutes) =>
+      mutate((current) => {
+        const task = current.tasks.find((item) => item.id === id);
+        if (!task) {
+          return err("Tâche introuvable");
+        }
+        return boardState.setTaskExtraReminders(current, id, withoutExtraReminder(task.extraReminders, minutes));
+      }),
     addHabit: (title) => {
       sequence.current += 1;
       return commit(boardState.addHabit(board, { id: `h${sequence.current}`, title }));

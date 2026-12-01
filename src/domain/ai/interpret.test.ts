@@ -1,5 +1,5 @@
 import { AI_TOOL_NAMES } from "./tools";
-import { completionWrite, composeRange, interpretTool, sameStoredTask, toolDefinitions, type StoredTask } from "./interpret";
+import { completionWrite, composeRange, interpretTool, keptCreateIndexes, sameStoredTask, toolDefinitions, type StoredTask } from "./interpret";
 
 const TODAY = "2026-11-19";
 const TASK_ID = "11111111-1111-4111-8111-111111111111";
@@ -15,11 +15,11 @@ describe("interprétation des outils", () => {
   it("prépare une tâche seulement avec un titre, un jour et une heure valides", () => {
     expect(interpretTool("create_task", { title: "  Appeler  ", date: "aujourd’hui", time: "09:00:00", priority: true }, TODAY)).toEqual({
       kind: "create_task",
-      task: { title: "Appeler", dateKey: TODAY, dueTime: "09:00", priority: true, context: "", recurrence: "none" },
+      task: { title: "Appeler", dateKey: TODAY, dueTime: "09:00", priority: true, context: "", recurrence: "none", extraReminders: [] },
     });
     expect(interpretTool("create_recurring_reminder", { title: "Sport", time: "07:30", recurrence: "jours ouvrés" }, TODAY)).toEqual({
       kind: "create_task",
-      task: { title: "Sport", dateKey: TODAY, dueTime: "07:30", priority: false, context: "", recurrence: "weekdays" },
+      task: { title: "Sport", dateKey: TODAY, dueTime: "07:30", priority: false, context: "", recurrence: "weekdays", extraReminders: [] },
     });
   });
 
@@ -69,6 +69,37 @@ describe("interprétation des outils", () => {
     expect(interpretTool("generate_daily_plan", { date: "demain" }, TODAY)).toEqual({ kind: "compose", scope: "day", dateKey: "2026-11-20" });
     expect(interpretTool("generate_weekly_review", {}, TODAY)).toEqual({ kind: "compose", scope: "week", dateKey: TODAY });
     expect(toolDefinitions().map((tool) => tool.function.name)).toEqual([...AI_TOOL_NAMES]);
+    expect(toolDefinitions().find((tool) => tool.function.name === "create_reminder")?.function.description).toContain("une seule tâche");
+  });
+
+  it("garde une seule tâche quand les autres sont ses rappels", () => {
+    const tasks = [
+      { title: "Appeler 1 heure avant", dateKey: TODAY, dueTime: "08:00" },
+      { title: "Appeler", dateKey: TODAY, dueTime: "09:00" },
+      { title: "Appeler, 15 min avant", dateKey: TODAY, dueTime: "08:45" },
+      { title: "Courses", dateKey: TODAY, dueTime: "18:00" },
+      { title: "Appeler", dateKey: TODAY, dueTime: "18:00" },
+    ];
+    expect(keptCreateIndexes(tasks)).toEqual([1, 3, 4]);
+  });
+
+  it("ajoute un rappel de deux heures sur la même tâche", () => {
+    expect(interpretTool("create_reminder", { title: "Appeler", date: TODAY, time: "09:00", before: [120] }, TODAY)).toEqual({
+      kind: "create_task",
+      task: { title: "Appeler", dateKey: TODAY, dueTime: "09:00", priority: false, context: "", recurrence: "none", extraReminders: [120] },
+    });
+    expect(interpretTool("create_reminder", { title: "Appeler", date: TODAY, time: "09:00", before: ["2 heures"] }, TODAY)).toMatchObject({
+      task: { extraReminders: [120] },
+    });
+    expect(interpretTool("update_task", { id: TASK_ID, before: [60] }, TODAY)).toEqual({
+      kind: "question",
+      question: "Ce rappel est déjà prévu.",
+    });
+    expect(interpretTool("update_task", { id: TASK_ID, before: [120] }, TODAY)).toEqual({
+      kind: "update_task",
+      id: TASK_ID,
+      patch: { addBefore: [120] },
+    });
   });
 
   it("avance une répétition sans la marquer terminée", () => {
@@ -82,6 +113,7 @@ describe("interprétation des outils", () => {
       context: "",
       recurrence: "weekdays",
       ignoredOn: "2026-11-20",
+      extraReminders: [],
     };
     const next = completionWrite(task);
     expect(next).toEqual({ done: false, dateKey: "2026-11-23", ignoredOn: null });

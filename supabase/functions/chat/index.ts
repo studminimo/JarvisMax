@@ -1,7 +1,9 @@
 import {
   completionWrite,
   composeRange,
+  applyExtraReminders,
   interpretTool,
+  keptCreateIndexes,
   isDateKey,
   sameStoredTask,
   storedTaskFromRow,
@@ -12,7 +14,7 @@ import {
   type ToolDecision,
 } from "./interpret.ts";
 
-const TASK_COLUMNS = "id,title,date_key,due_time,done,priority,context,recurrence,ignored_on";
+const TASK_COLUMNS = "id,title,date_key,due_time,done,priority,context,recurrence,ignored_on,extra_reminders";
 const USER_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
 type ToolMark = "" | "ok" | "error" | "question";
@@ -70,6 +72,7 @@ async function handle(request: Request): Promise<Response> {
   let tasksChanged = false;
   let coachChanged = false;
   let mark: ToolMark = "";
+  const created: { title: string; dateKey: string; dueTime: string | null }[] = [];
   for (let round = 0; round < 4; round += 1) {
     const model = await complete(openAiKey, messages);
     if (!model) {
@@ -81,8 +84,25 @@ async function handle(request: Request): Promise<Response> {
       return finish(url, anon, auth, userId, message, text || "Je n’ai pas pu formuler de réponse.", tasksChanged, coachChanged, mark);
     }
     messages.push({ role: "assistant", content: model.content ?? "", tool_calls: calls });
-    for (const call of calls.slice(0, 4)) {
-      const outcome = await runTool(url, anon, auth, userId, todayKey, call);
+    const batch = calls.slice(0, 4);
+    const drafts = batch.flatMap((call) => {
+      const decision = interpretTool(call.function?.name ?? "", parseArgs(call.function?.arguments), todayKey);
+      return decision.kind === "create_task" ? [decision.task] : [];
+    });
+    const keep = new Set(keptCreateIndexes([...created, ...drafts]));
+    const prior = created.length;
+    let draftIndex = 0;
+    for (const call of batch) {
+      const decision = interpretTool(call.function?.name ?? "", parseArgs(call.function?.arguments), todayKey);
+      let skipCreate = false;
+      if (decision.kind === "create_task") {
+        skipCreate = !keep.has(prior + draftIndex);
+        draftIndex += 1;
+        if (!skipCreate) {
+          created.push(decision.task);
+        }
+      }
+      const outcome = await runTool(url, anon, auth, userId, todayKey, call, skipCreate);
       tasksChanged = tasksChanged || outcome.tasksChanged;
       coachChanged = coachChanged || outcome.coachChanged;
       mark = mergeMark(mark, outcome.mark);
@@ -123,10 +143,19 @@ async function runTool(
   userId: string,
   todayKey: string,
   call: { id?: string; function?: { name?: string; arguments?: string } },
+  skipCreate = false,
 ): Promise<{ payload: unknown; tasksChanged: boolean; coachChanged: boolean; mark: ToolMark }> {
   const name = call.function?.name ?? "";
   const args = parseArgs(call.function?.arguments);
   const decision = interpretTool(name, args, todayKey);
+  if (skipCreate && decision.kind === "create_task") {
+    return {
+      payload: { ok: false, error: "Les rappels partent seuls une heure avant, quinze minutes avant et à l’heure. Une seule tâche suffit." },
+      tasksChanged: false,
+      coachChanged: false,
+      mark: "error",
+    };
+  }
   if (decision.kind === "question") {
     return { payload: { ok: false, question: decision.question }, tasksChanged: false, coachChanged: false, mark: "question" };
   }
@@ -206,6 +235,9 @@ function systemPrompt(todayKey: string, timeZone: string, tasks: StoredTask[] | 
     "Utilise les outils pour lire ou écrire. N’invente pas une tâche.",
     "Si un outil renvoie une question, pose-la et n’écris rien.",
     "Confirme une action seulement quand le résultat contient saved true.",
+    "Un rappel n’est pas une nouvelle tâche. Pour une tâche à rappeler, appelle la création une seule fois, avec l’heure de la tâche.",
+    "Les rappels partent seuls une heure avant, quinze minutes avant et à l’heure. N’invente pas une tâche pour chacun de ces horaires.",
+    "Un rappel supplémentaire, par exemple deux heures avant, se passe dans before : 120. Il s’ajoute aux trois rappels automatiques.",
     "Si saved est absent ou faux, dis que ce n’est pas enregistré.",
     "Une routine ou un objectif n’est confirmé que si saved est true.",
     "Un plan ou un bilan proposé dans la réponse n’est pas enregistré.",
@@ -283,6 +315,7 @@ async function insertTask(url: string, anon: string, auth: string, userId: strin
       context: draft.context,
       recurrence: draft.recurrence,
       ignored_on: null,
+      extra_reminders: draft.extraReminders,
     }),
   });
   const saved = oneTask(result);
@@ -299,6 +332,13 @@ async function writePatch(url: string, anon: string, auth: string, userId: strin
     context: patch.context ?? current.context,
     recurrence: patch.recurrence ?? current.recurrence,
   };
+  if (patch.addBefore || patch.removeBefore) {
+    const extraReminders = applyExtraReminders(current.extraReminders, patch.addBefore, patch.removeBefore);
+    if (!extraReminders) {
+      return null;
+    }
+    expected.extraReminders = extraReminders;
+  }
   return writeTask(url, anon, auth, userId, expected);
 }
 
@@ -319,6 +359,7 @@ async function writeTask(url: string, anon: string, auth: string, userId: string
       context: expected.context,
       recurrence: expected.recurrence,
       ignored_on: expected.ignoredOn,
+      extra_reminders: expected.extraReminders,
     }),
   });
   const saved = oneTask(result);
@@ -564,6 +605,7 @@ function publicTask(task: StoredTask) {
     time: task.dueTime,
     done: task.done,
     priority: task.priority,
+    before: task.extraReminders,
   };
 }
 

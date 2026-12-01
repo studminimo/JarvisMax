@@ -11,7 +11,7 @@ function must<T>(result: { ok: true; value: T } | { ok: false; error: string }):
 describe("rappels", () => {
   const now = new Date("2026-11-19T06:00:00Z");
 
-  it("programme le rappel principal dans les 48 heures", () => {
+  it("programme une heure avant, quinze minutes avant et l’heure de la tâche", () => {
     const board = must(
       addTask(EMPTY_BOARD, { id: "task-1", title: "Appeler", dateKey: "2026-11-19", priority: false, dueTime: "09:00" }),
     );
@@ -19,10 +19,22 @@ describe("rappels", () => {
       tasks: board.tasks,
       now,
       timeZone: "Europe/Paris",
-      dayStart: "07:00",
-      profile: "normal",
     });
     expect(plan).toEqual([
+      {
+        key: "jarvis:task:task-1:anticipatory:2026-11-19T07:00:00Z",
+        taskId: "task-1",
+        kind: "anticipatory",
+        fireAt: "2026-11-19T07:00:00Z",
+        title: "Appeler",
+      },
+      {
+        key: "jarvis:task:task-1:preparation:2026-11-19T07:45:00Z",
+        taskId: "task-1",
+        kind: "preparation",
+        fireAt: "2026-11-19T07:45:00Z",
+        title: "Appeler",
+      },
       {
         key: "jarvis:task:task-1:primary:2026-11-19T08:00:00Z",
         taskId: "task-1",
@@ -33,27 +45,30 @@ describe("rappels", () => {
     ]);
   });
 
-  it("ajoute l’anticipation et le retard pour le profil intensif, et rien au repos", () => {
+  it("ajoute un rappel supplémentaire à ceux déjà prévus", () => {
     const board = must(
-      addTask(EMPTY_BOARD, { id: "task-1", title: "Appeler", dateKey: "2026-11-19", priority: false, dueTime: "09:00" }),
-    );
-    const intensive = planReminders({
-      tasks: board.tasks,
-      now,
-      timeZone: "Europe/Paris",
-      dayStart: "07:00",
-      profile: "intensive",
-    });
-    expect(intensive.map((item) => item.kind)).toEqual(["anticipatory", "primary", "overdue"]);
-    expect(
-      planReminders({
-        tasks: board.tasks,
-        now,
-        timeZone: "Europe/Paris",
-        dayStart: "07:00",
-        profile: "rest",
+      addTask(EMPTY_BOARD, {
+        id: "task-1",
+        title: "Appeler",
+        dateKey: "2026-11-19",
+        priority: false,
+        dueTime: "09:00",
+        extraReminders: [30],
       }),
-    ).toEqual([]);
+    );
+    expect(planReminders({ tasks: board.tasks, now, timeZone: "Europe/Paris" }).map((item) => item.fireAt)).toEqual([
+      "2026-11-19T07:00:00Z",
+      "2026-11-19T07:30:00Z",
+      "2026-11-19T07:45:00Z",
+      "2026-11-19T08:00:00Z",
+    ]);
+  });
+
+  it("n’ajoute rien pour une tâche sans heure", () => {
+    const board = must(
+      addTask(EMPTY_BOARD, { id: "task-1", title: "Appeler", dateKey: "2026-11-19", priority: false, dueTime: null }),
+    );
+    expect(planReminders({ tasks: board.tasks, now, timeZone: "Europe/Paris" })).toEqual([]);
   });
 
   it("ignore une tâche terminée, déjà ignorée, ou hors fenêtre", () => {
@@ -65,7 +80,7 @@ describe("rappels", () => {
     const past = must(
       addTask(EMPTY_BOARD, { id: "task-2", title: "Hier", dateKey: "2026-11-18", priority: false, dueTime: "09:00" }),
     );
-    const base = { now, timeZone: "Europe/Paris", dayStart: "07:00", profile: "normal" as const };
+    const base = { now, timeZone: "Europe/Paris" };
     expect(planReminders({ ...base, tasks: [finished] })).toEqual([]);
     expect(planReminders({ ...base, tasks: [ignored] })).toEqual([]);
     expect(planReminders({ ...base, tasks: past.tasks })).toEqual([]);
@@ -89,8 +104,6 @@ describe("rappels", () => {
         tasks,
         now,
         timeZone: "Europe/Paris",
-        dayStart: "07:00",
-        profile: "normal",
         limit: 2,
       }),
     ).toHaveLength(2);

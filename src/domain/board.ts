@@ -21,6 +21,7 @@ export type BoardTask = {
   context: string;
   recurrence: Recurrence;
   ignoredOn: string | null;
+  extraReminders: readonly number[];
 };
 
 export type BoardHabit = {
@@ -154,6 +155,7 @@ export function addTask(
     dueTime?: string | null;
     context?: string;
     recurrence?: Recurrence;
+    extraReminders?: readonly number[];
   },
 ): Result<Board> {
   const id = takeId(input.id, board.tasks);
@@ -180,6 +182,10 @@ export function addTask(
   if (!isRecurrence(recurrence)) {
     return err("Répétition inconnue");
   }
+  const extraReminders = takeExtraReminders(input.extraReminders ?? []);
+  if (!extraReminders.ok) {
+    return extraReminders;
+  }
   const task: BoardTask = {
     id: id.value,
     title: title.value,
@@ -190,6 +196,7 @@ export function addTask(
     context: context.value,
     recurrence,
     ignoredOn: null,
+    extraReminders: extraReminders.value,
   };
   return ok({ ...board, tasks: [...board.tasks, task] });
 }
@@ -281,6 +288,35 @@ export function setRecurrence(board: Board, id: string, recurrence: Recurrence):
     return err("Répétition inconnue");
   }
   return mapTask(board, id, (task) => ({ ...task, recurrence }));
+}
+
+export function setTaskExtraReminders(board: Board, id: string, extraReminders: readonly number[]): Result<Board> {
+  const next = takeExtraReminders(extraReminders);
+  if (!next.ok) {
+    return next;
+  }
+  const task = board.tasks.find((item) => item.id === id);
+  if (!task) {
+    return err("Tâche introuvable");
+  }
+  if (!task.dueTime) {
+    return err("Indique d’abord une heure.");
+  }
+  return mapTask(board, id, (item) => ({ ...item, extraReminders: next.value }));
+}
+
+function takeExtraReminders(values: readonly number[]): Result<readonly number[]> {
+  if (values.length > 4) {
+    return err("Quatre rappels supplémentaires maximum.");
+  }
+  const seen = new Set<number>();
+  for (const value of values) {
+    if (!Number.isInteger(value) || value < 1 || value > 1440 || value === 15 || value === 60) {
+      return err("Rappel invalide");
+    }
+    seen.add(value);
+  }
+  return ok([...seen].sort((left, right) => right - left));
 }
 
 export function addHabit(board: Board, input: { id: string; title: string }): Result<Board> {

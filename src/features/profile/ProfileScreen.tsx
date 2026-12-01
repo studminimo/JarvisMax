@@ -19,7 +19,6 @@ import {
   timeZoneChoices,
   type AccountFailure,
 } from "@/domain/account";
-import { NOTIFICATION_PROFILES, type NotificationProfile } from "@/domain/reminders";
 import { type Result } from "@/domain/result";
 import { PRODUCT_TIME_ZONE } from "@/domain/time";
 import { colors, spacing } from "@/theme";
@@ -30,14 +29,6 @@ import { useBoard } from "../board/BoardProvider";
 import { type ReminderSync } from "../reminders/device";
 
 type SaveResult = string | null | Promise<string | null>;
-
-const PROFILE_LABELS: Record<NotificationProfile, string> = {
-  normal: "Normal",
-  intensive: "Intensif",
-  focus: "Concentration",
-  rest: "Repos",
-  custom: "Personnalisé",
-};
 
 function reminderCopy(reminders: ReminderSync | { kind: "hidden" }): string {
   if (reminders.kind === "hidden") {
@@ -88,13 +79,11 @@ function reminderCopy(reminders: ReminderSync | { kind: "hidden" }): string {
 export function ProfileScreen() {
   const version = Constants.expoConfig?.version ?? "1.0.0";
   const { board, setGivenName, clearGivenName, reminders, allowReminders } = useBoard();
-  const { status, signIn, signUp, signOut, saveGivenName, saveTimeZone, saveNotificationProfile } = useAccount();
+  const { status, signIn, signUp, signOut, saveGivenName, saveTimeZone } = useAccount();
   const [nameOpen, setNameOpen] = useState(false);
   const [zoneOpen, setZoneOpen] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [identityError, setIdentityError] = useState<string | null>(null);
-  const [profileError, setProfileError] = useState<string | null>(null);
-  const [profilePending, setProfilePending] = useState(false);
   const signedIn = status.kind === "signed_in";
 
   async function disconnect() {
@@ -184,42 +173,16 @@ export function ProfileScreen() {
         </Card>
         {signedIn ? (
           <Card delay={100} title="Rappels">
-            <AppText variant="body">{PROFILE_LABELS[status.profile.notificationProfile]}</AppText>
+            <AppText variant="body">Une heure avant, quinze minutes avant, et à l’heure.</AppText>
             <AppText variant="muted">{reminderCopy(reminders)}</AppText>
-            {profileError ? (
-              <AppText style={styles.error} variant="muted">
-                {profileError}
-              </AppText>
-            ) : null}
-            {profilePending ? <AppText variant="muted">Enregistrement.</AppText> : null}
-            {!profilePending ? (
+            {reminders.kind === "denied" || reminders.kind === "web-prompt" || reminders.kind === "web-denied" || reminders.kind === "web-failed" ? (
               <View style={styles.form}>
-                {NOTIFICATION_PROFILES.filter((profile) => profile !== status.profile.notificationProfile).map(
-                  (profile) => (
-                    <TextButton
-                      key={profile}
-                      label={PROFILE_LABELS[profile]}
-                      onPress={() => {
-                        setProfilePending(true);
-                        setProfileError(null);
-                        void saveNotificationProfile(profile).then((result) => {
-                          setProfilePending(false);
-                          if (!result.ok) {
-                            setProfileError(accountErrorMessage(result.error));
-                          }
-                        });
-                      }}
-                    />
-                  ),
-                )}
-                {reminders.kind === "denied" || reminders.kind === "web-prompt" || reminders.kind === "web-denied" || reminders.kind === "web-failed" ? (
-                  <TextButton
-                    label="Autoriser les rappels"
-                    onPress={() => {
-                      void allowReminders();
-                    }}
-                  />
-                ) : null}
+                <TextButton
+                  label="Autoriser les rappels"
+                  onPress={() => {
+                    void allowReminders();
+                  }}
+                />
               </View>
             ) : null}
           </Card>

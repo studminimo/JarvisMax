@@ -86,8 +86,8 @@ Livré :
 - écriture confirmée seulement quand Postgres renvoie la même ligne. Hors compte, la tâche reste celle de l’ouverture ;
 - déplacement : maintenir une tâche, puis toucher un jour en semaine ou en mois. +15 min, +1 h, Plus tard et Ignorer sont dans la tâche ;
 - une répétition terminée avance à l’occurrence suivante au lieu de rester cochée ;
-- profil de notification enregistré sur le compte : Normal, Intensif, Concentration, Repos, Personnalisé ;
-- plan de rappels sur 48 h, plafonné à 64. Sur l’iPhone et Android, ils sont programmés après autorisation. Le navigateur le dit, sans bouton d’autorisation.
+- une tâche avec une heure est rappelée une heure avant, quinze minutes avant, et à l’heure. Jusqu’à quatre rappels supplémentaires se posent sur cette tâche, par Jarvis ou dans la tâche. Une tâche sans heure n’est pas rappelée ;
+- plan de rappels sur 48 h, plafonné à 64. Sur l’iPhone et Android, ils sont programmés après autorisation. Le site ajouté à l’écran d’accueil les reçoit après autorisation.
 
 Appliquer aussi `supabase/migrations/20261119140000_tasks.sql` après la migration des profils.
 

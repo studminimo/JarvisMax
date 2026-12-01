@@ -11,6 +11,7 @@ const tasks = fs.readFileSync(path.join(__dirname, "../../../supabase/migrations
 const chat = fs.readFileSync(path.join(__dirname, "../../../supabase/migrations/20261119150000_chat.sql"), "utf8");
 const coach = fs.readFileSync(path.join(__dirname, "../../../supabase/migrations/20261119160000_coach.sql"), "utf8");
 const webPush = fs.readFileSync(path.join(__dirname, "../../../supabase/migrations/20261119170000_web_push.sql"), "utf8");
+const extraReminders = fs.readFileSync(path.join(__dirname, "../../../supabase/migrations/20261201230000_extra_reminders.sql"), "utf8");
 const remindersFunction = fs.readFileSync(path.join(__dirname, "../../../supabase/functions/reminders/index.ts"), "utf8");
 const chatFunction = fs.readFileSync(path.join(__dirname, "../../../supabase/functions/chat/index.ts"), "utf8");
 
@@ -36,6 +37,10 @@ describe("migration tasks", () => {
     expect(tasks).toContain("recurrence");
     expect(tasks.toLowerCase()).not.toContain("service_role");
     expect(tasks).not.toContain("sk-");
+    expect(extraReminders).toContain("extra_reminders");
+    expect(extraReminders).toContain("task_extra_reminders_ok");
+    expect(extraReminders.toLowerCase()).not.toContain("service_role");
+    expect(chatFunction).toContain("extra_reminders");
   });
 });
 

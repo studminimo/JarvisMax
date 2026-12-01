@@ -3,6 +3,7 @@ export {
   completionWrite,
   composeRange,
   interpretTool,
+  keptCreateIndexes,
   isDateKey,
   sameStoredTask,
   storedTaskFromRow,

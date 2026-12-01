@@ -96,6 +96,7 @@ export type TaskDraft = {
   priority: boolean;
   context: string;
   recurrence: Recurrence;
+  extraReminders: number[];
 };
 
 export type TaskPatch = {
@@ -105,6 +106,8 @@ export type TaskPatch = {
   priority?: boolean;
   context?: string;
   recurrence?: Recurrence;
+  addBefore?: number[];
+  removeBefore?: number[];
 };
 
 export type StoredTask = TaskDraft & {
@@ -190,7 +193,8 @@ export function sameStoredTask(left: StoredTask, right: StoredTask): boolean {
     left.priority === right.priority &&
     left.context === right.context &&
     left.recurrence === right.recurrence &&
-    left.ignoredOn === right.ignoredOn
+    left.ignoredOn === right.ignoredOn &&
+    left.extraReminders.join(",") === right.extraReminders.join(",")
   );
 }
 
@@ -218,6 +222,10 @@ export function storedTaskFromRow(value: unknown): StoredTask | null {
   if (row.ignored_on != null && !ignoredOn) {
     return null;
   }
+  const extraReminders = readStoredExtras(row.extra_reminders);
+  if (!extraReminders) {
+    return null;
+  }
   return {
     id: row.id,
     title,
@@ -228,7 +236,39 @@ export function storedTaskFromRow(value: unknown): StoredTask | null {
     context: row.context,
     recurrence: row.recurrence,
     ignoredOn,
+    extraReminders,
   };
+}
+
+function readStoredExtras(value: unknown): number[] | null {
+  if (value === undefined || value === null) {
+    return [];
+  }
+  if (!Array.isArray(value) || value.length > 4) {
+    return null;
+  }
+  const seen = new Set<number>();
+  for (const item of value) {
+    if (typeof item !== "number" || !Number.isInteger(item) || item < 1 || item > 1440 || item === 15 || item === 60) {
+      return null;
+    }
+    seen.add(item);
+  }
+  return [...seen].sort((left, right) => right - left);
+}
+
+export function applyExtraReminders(current: readonly number[], add: readonly number[] = [], remove: readonly number[] = []): number[] | null {
+  const next = new Set(current);
+  for (const value of remove) {
+    next.delete(value);
+  }
+  for (const value of add) {
+    next.add(value);
+  }
+  if (next.size > 4) {
+    return null;
+  }
+  return [...next].sort((left, right) => right - left);
 }
 
 export function composeRange(scope: "day" | "week", dateKey: string): { from: string; to: string } {
@@ -242,12 +282,13 @@ export function toolDefinitions(): { type: "function"; function: { name: AiToolN
   const day = { type: "string", description: "Jour AAAA-MM-JJ, aujourd’hui, demain ou hier." };
   const time = { type: "string", description: "Heure HH:mm. Omettre si elle est inconnue." };
   const taskIdProperty = { type: "string", description: "Identifiant de la tâche." };
+  const beforeProperty = { type: "array", items: { type: "number" }, description: "Minutes avant l’heure, en plus des rappels automatiques. 120 pour deux heures." };
   return [
-    spec("create_task", "Crée une tâche. Demande le titre ou le jour s’il manque.", { title: { type: "string" }, date: day, time, priority: { type: "boolean" }, context: { type: "string" }, recurrence: { type: "string" } }),
-    spec("update_task", "Modifie une tâche existante. Demande ce qui change si rien n’est précisé.", { id: taskIdProperty, title: { type: "string" }, date: day, time, priority: { type: "boolean" }, context: { type: "string" }, recurrence: { type: "string" } }),
+    spec("create_task", "Crée une seule tâche. Demande le titre ou le jour s’il manque. Les rappels d’une heure, de quinze minutes et de l’heure partent seuls. Un rappel en plus va dans before, en minutes : 120 pour deux heures.", { title: { type: "string" }, date: day, time, priority: { type: "boolean" }, context: { type: "string" }, recurrence: { type: "string" }, before: beforeProperty }),
+    spec("update_task", "Modifie une tâche existante. Un rappel supplémentaire s’ajoute dans before, en minutes. removeBefore retire un rappel supplémentaire.", { id: taskIdProperty, title: { type: "string" }, date: day, time, priority: { type: "boolean" }, context: { type: "string" }, recurrence: { type: "string" }, before: beforeProperty, removeBefore: beforeProperty }),
     spec("delete_task", "Supprime une tâche.", { id: taskIdProperty }),
-    spec("create_reminder", "Crée une tâche avec une heure. Demande l’heure si elle manque.", { title: { type: "string" }, date: day, time, priority: { type: "boolean" }, context: { type: "string" } }),
-    spec("create_recurring_reminder", "Crée un rappel répété. Demande l’heure et la répétition si elles manquent.", { title: { type: "string" }, date: day, time, recurrence: { type: "string" } }),
+    spec("create_reminder", "Crée une seule tâche à l’heure demandée. Demande l’heure si elle manque. Les rappels une heure avant et quinze minutes avant sont automatiques. Un rappel en plus va dans before, en minutes.", { title: { type: "string" }, date: day, time, priority: { type: "boolean" }, context: { type: "string" }, before: beforeProperty }),
+    spec("create_recurring_reminder", "Crée une seule tâche répétée. Demande l’heure et la répétition si elles manquent. Un rappel en plus va dans before, en minutes.", { title: { type: "string" }, date: day, time, recurrence: { type: "string" }, before: beforeProperty }),
     spec("reschedule_task", "Déplace une tâche vers un autre jour ou une autre heure.", { id: taskIdProperty, date: day, time }),
     spec("complete_task", "Marque une tâche terminée. Une répétition avance à l’occurrence suivante.", { id: taskIdProperty }),
     spec("create_routine", "Crée une routine. Demande le titre ou les étapes s’ils manquent. N’invente pas d’étapes.", { title: { type: "string" }, steps: { type: "array", items: { type: "string" } }, time, recurrence: { type: "string", description: "none, daily ou weekdays." } }),
@@ -385,6 +426,71 @@ function goalId(input: Record<string, unknown>): string | null {
   return typeof value === "string" && TASK_ID.test(value) ? value : null;
 }
 
+const REMINDER_WORDS = [
+  "une heure avant",
+  "1 heure avant",
+  "quinze minutes avant",
+  "15 minutes avant",
+  "15 min avant",
+  "1 h avant",
+  "1h avant",
+  "heure avant",
+  "minutes avant",
+  "min avant",
+  "rappels",
+  "rappel",
+];
+
+export function plainReminderTitle(title: string): string {
+  let text = title.toLowerCase();
+  for (const word of REMINDER_WORDS) {
+    text = text.split(word).join(" ");
+  }
+  return text.replace(/[^a-z0-9àâäéèêëïîôùûüç]+/giu, " ").replace(/\s+/g, " ").trim();
+}
+
+function clockMinutes(value: string | null): number | null {
+  if (!value || !/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(value)) {
+    return null;
+  }
+  const [hour, minute] = value.split(":").map(Number);
+  return hour * 60 + minute;
+}
+
+/** Garde la tâche à l’heure dite et écarte les copies posées une heure ou quinze minutes avant. */
+export function keptCreateIndexes(tasks: readonly { title: string; dateKey: string; dueTime: string | null }[]): number[] {
+  const groups = new Map<string, number[]>();
+  tasks.forEach((task, index) => {
+    const key = `${task.dateKey}\n${plainReminderTitle(task.title)}`;
+    const list = groups.get(key);
+    if (list) {
+      list.push(index);
+    } else {
+      groups.set(key, [index]);
+    }
+  });
+  const kept: number[] = [];
+  for (const indexes of groups.values()) {
+    const timed = indexes.filter((index) => clockMinutes(tasks[index].dueTime) !== null);
+    const untimed = indexes.filter((index) => clockMinutes(tasks[index].dueTime) === null);
+    kept.push(...untimed);
+    const laterMinutes: number[] = [];
+    const byTime = [...timed].sort((left, right) => (clockMinutes(tasks[right].dueTime) ?? 0) - (clockMinutes(tasks[left].dueTime) ?? 0));
+    for (const index of byTime) {
+      const minutes = clockMinutes(tasks[index].dueTime) ?? 0;
+      const copy = laterMinutes.some((later) => {
+        const delta = later - minutes;
+        return delta === 0 || delta === 15 || delta === 60;
+      });
+      if (!copy) {
+        laterMinutes.push(minutes);
+        kept.push(index);
+      }
+    }
+  }
+  return kept.sort((left, right) => left - right);
+}
+
 function interpretCreate(name: AiToolName, input: Record<string, unknown>, todayKey: string): ToolDecision {
   const title = textOf(input.title, TITLE_LIMIT);
   if (!title) {
@@ -413,6 +519,13 @@ function interpretCreate(name: AiToolName, input: Record<string, unknown>, today
   if (input.priority !== undefined && typeof input.priority !== "boolean") {
     return { kind: "question", question: "Est-ce une priorité ?" };
   }
+  const before = readBefore(input.before);
+  if (before === "invalid") {
+    return { kind: "question", question: "Combien de temps avant ?" };
+  }
+  if (before.length > 0 && !dueTime) {
+    return { kind: "question", question: "À quelle heure ?" };
+  }
   return {
     kind: "create_task",
     task: {
@@ -422,8 +535,56 @@ function interpretCreate(name: AiToolName, input: Record<string, unknown>, today
       priority: input.priority === true,
       context,
       recurrence: recurrence ?? "none",
+      extraReminders: before,
     },
   };
+}
+
+function readBefore(value: unknown): number[] | "invalid" {
+  if (value === undefined) {
+    return [];
+  }
+  const items = Array.isArray(value) ? value : [value];
+  const minutes: number[] = [];
+  for (const item of items) {
+    const parsed = readBeforeMinutes(item);
+    if (parsed === null) {
+      return "invalid";
+    }
+    if (parsed === 0 || parsed === 15 || parsed === 60 || minutes.includes(parsed)) {
+      continue;
+    }
+    minutes.push(parsed);
+  }
+  if (minutes.length > 4) {
+    return "invalid";
+  }
+  return minutes.sort((left, right) => right - left);
+}
+
+function readBeforeMinutes(value: unknown): number | null {
+  if (typeof value === "number" && Number.isInteger(value) && value >= 0 && value <= 1440) {
+    return value;
+  }
+  if (typeof value !== "string") {
+    return null;
+  }
+  const text = value.trim().toLowerCase().replace(/\s+/g, "");
+  const hours = /^(\d{1,2})(?:h|heure|heures)$/.exec(text);
+  if (hours) {
+    const count = Number(hours[1]) * 60;
+    return count >= 60 && count <= 1440 ? count : null;
+  }
+  const minutes = /^(\d{1,4})(?:min|minute|minutes)$/.exec(text);
+  if (minutes) {
+    const count = Number(minutes[1]);
+    return count >= 0 && count <= 1440 ? count : null;
+  }
+  if (/^\d{1,4}$/.test(text)) {
+    const count = Number(text);
+    return count <= 1440 ? count : null;
+  }
+  return null;
 }
 
 function interpretUpdate(name: AiToolName, input: Record<string, unknown>, todayKey: string): ToolDecision {
@@ -472,6 +633,24 @@ function interpretUpdate(name: AiToolName, input: Record<string, unknown>, today
       return { kind: "question", question: "Quelle répétition ?" };
     }
     patch.recurrence = recurrence;
+  }
+  if (input.before !== undefined) {
+    const before = readBefore(input.before);
+    if (before === "invalid") {
+      return { kind: "question", question: "Combien de temps avant ?" };
+    }
+    if (before.length > 0) {
+      patch.addBefore = before;
+    } else if (Object.keys(patch).length === 0 && input.removeBefore === undefined) {
+      return { kind: "question", question: "Ce rappel est déjà prévu." };
+    }
+  }
+  if (input.removeBefore !== undefined) {
+    const removeBefore = readBefore(input.removeBefore);
+    if (removeBefore === "invalid" || removeBefore.length === 0) {
+      return { kind: "question", question: "Quel rappel retirer ?" };
+    }
+    patch.removeBefore = removeBefore;
   }
   if (Object.keys(patch).length === 0) {
     return { kind: "question", question: name === "reschedule_task" ? "Quel jour, ou quelle heure ?" : "Que faut-il modifier ?" };

@@ -8,6 +8,7 @@ import { SegmentedControl } from "@/components/SegmentedControl";
 import { TextButton } from "@/components/TextButton";
 import { useMinuteClock } from "@/components/useMinuteClock";
 import { TITLE_LIMIT, type Board, type BoardTask, type Recurrence } from "@/domain/board";
+import { extraReminderLabel, parseExtraReminder } from "@/domain/reminders";
 import { type Result } from "@/domain/result";
 import { formatLongDate, parseClock, zonedParts } from "@/domain/time";
 import { useActiveIdentity } from "@/features/account/useActiveIdentity";
@@ -153,18 +154,20 @@ export function TaskEditor({
   showDate?: boolean;
   onRemoved?: () => void;
 }) {
-  const { toggleTask, setTaskPriority, removeTask, postponeTask, shiftTaskMinutes, ignoreTask, setRecurrence } =
+  const { toggleTask, setTaskPriority, removeTask, postponeTask, shiftTaskMinutes, ignoreTask, setRecurrence, addTaskExtraReminder, removeTaskExtraReminder } =
     useBoard();
   const now = useMinuteClock();
   const { timeZone } = useActiveIdentity();
   const [error, setError] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
+  const [extra, setExtra] = useState("");
   const meta = [
     showDate ? formatLongDate(task.dateKey) : null,
     task.dueTime,
     task.priority ? "Prioritaire" : null,
     task.done ? "Terminée" : null,
     task.recurrence !== "none" ? RECURRENCE_LABEL[task.recurrence] : null,
+    ...task.extraReminders.map(extraReminderLabel),
     task.ignoredOn === task.dateKey ? "Rappel ignoré ce jour" : null,
   ]
     .filter((part): part is string => part !== null)
@@ -203,6 +206,38 @@ export function TaskEditor({
         <AppText style={styles.error} variant="muted">
           {error}
         </AppText>
+      ) : null}
+      {task.dueTime ? (
+        <View style={styles.form}>
+          <AppText variant="muted">Rappels : 1 h avant, 15 min avant, à l’heure.</AppText>
+          {task.extraReminders.map((minutes) => (
+            <TextButton
+              key={minutes}
+              label={`Retirer ${extraReminderLabel(minutes)}`}
+              onPress={() => run(removeTaskExtraReminder(task.id, minutes))}
+            />
+          ))}
+          <Field
+            label="Rappel en plus"
+            onChangeText={(value) => {
+              setExtra(value);
+              setError(null);
+            }}
+            placeholder="2 h"
+            value={extra}
+          />
+          <TextButton
+            label="Ajouter le rappel"
+            onPress={() => {
+              const parsed = parseExtraReminder(extra);
+              if (!parsed.ok) {
+                setError(parsed.error);
+                return;
+              }
+              run(addTaskExtraReminder(task.id, parsed.value), () => setExtra(""));
+            }}
+          />
+        </View>
       ) : null}
       {pending ? <AppText variant="muted">Enregistrement.</AppText> : null}
       {!pending ? (
@@ -265,6 +300,7 @@ export function TaskSummary({
     task.priority ? "Prioritaire" : null,
     task.done ? "Terminée" : null,
     task.recurrence !== "none" ? RECURRENCE_LABEL[task.recurrence] : null,
+    ...task.extraReminders.map(extraReminderLabel),
   ]
     .filter((part): part is string => part !== null)
     .join(" · ");
